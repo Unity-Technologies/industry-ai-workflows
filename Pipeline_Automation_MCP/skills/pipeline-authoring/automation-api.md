@@ -323,7 +323,8 @@ token usually means the role is missing).
 ## Apps and Actions
 
 Apps package the actions (and events) that pipeline steps invoke. You mostly
-*read* these to discover valid `actionId`s and their input schemas.
+*read* these to discover valid `actionId`s and their input schemas. To create
+your own, see `app-authoring.md` (the authoring routes are listed below).
 
 | Operation | Route | MCP tool |
 |---|---|---|
@@ -331,6 +332,17 @@ Apps package the actions (and events) that pipeline steps invoke. You mostly
 | List app versions | `GET /organizations/{orgId}/apps/{appId}/versions` | `list_app_versions` |
 | Get app version | `GET /organizations/{orgId}/apps/{appId}/versions/{appVersion}` | `get_app_version` |
 | Get app action | `GET .../versions/{appVersion}/actions/{actionId}` | `get_app_action` |
+| Create app (+ first Draft version) | `POST /organizations/{orgId}/apps` | `create_app` |
+| Update app | `PATCH .../apps/{appId}` | `update_app` |
+| Create app version | `POST .../apps/{appId}/versions` (body `version`, `baseVersion`) | `create_app_version` |
+| Update / delete app version | `PATCH` / `DELETE .../versions/{appVersion}` (Draft only) | `update_app_version` / `delete_app_version` |
+| Get version with definitions | `GET .../versions/{appVersion}/config` | `get_app_version_config` |
+| Lifecycle | `POST .../versions/{appVersion}/status/{targetStatus}` (body `archivingDate`) | `change_app_version_status` |
+| Make public | `POST .../versions/{appVersion}/publish` (feature-flagged) | `publish_app_version` |
+| Create action | `POST .../versions/{appVersion}/actions` (body `{action, definition}`) | `create_app_action` |
+| Update / delete action | `PATCH` / `DELETE .../actions/{actionId}` | `update_app_action` / `delete_app_action` |
+| Create event | `POST .../versions/{appVersion}/events` (flat body) | `create_app_event` |
+| Get / update / delete event | `GET` / `PATCH` / `DELETE .../events/{eventId}` | `get_app_event` / `update_app_event` / `delete_app_event` |
 
 - Listing apps returns the latest version of every app accessible to the org
   (its own plus public ones, e.g. the Unity-made Asset Manager and Asset

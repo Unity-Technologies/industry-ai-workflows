@@ -380,7 +380,7 @@ headers on requests the servers already make to Unity Cloud:
 `[source]@[version]` convention for naming the tool behind an API call:
 `uam_mcp@<version>` from Asset Manager, `upa_mcp@<version>` from Pipeline
 Automation) and the standard `User-Agent` header, e.g.
-`UAM_MCP/0.7.4 (claude-code; Windows)` — tool name and version, the agent
+`UAM_MCP/0.8.0 (claude-code; Windows)` — tool name and version, the agent
 driving it (the MCP client name your editor reports, e.g. Claude Code or
 Copilot), and the OS family, so Unity can attribute API traffic to this
 tool. Each plugin reports its own version, so Asset Manager and Pipeline

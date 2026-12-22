@@ -1749,6 +1749,284 @@ def list_features(offset: int = 0, limit: int = 0) -> str:
 
 @mcp.tool()
 @_require_auth
+def list_libraries(offset: int = 0, limit: int = 0) -> str:
+    """List the Asset Manager libraries you can read.
+
+    Libraries are read-only catalogues of shareable assets. Use the returned
+    ids with search_library_assets, get_library_asset and
+    copy_library_assets_to_project.
+
+    Args:
+        offset: Optional pagination offset (0 = server default).
+        limit:  Optional page size (0 = server default).
+    """
+    try:
+        session = am_init.get_session()
+        return json.dumps(am_rest.list_libraries(session, offset=offset or None, limit=limit or None), indent=2)
+    except Exception as e:
+        return f"Error listing libraries: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def search_library_assets(
+    library_id: str,
+    name_contains: str = "",
+    metadata_filter: dict | None = None,
+    limit: int = 50,
+) -> str:
+    """Search the assets in a library (see list_libraries for ids).
+
+    Args:
+        library_id:      Library ID.
+        name_contains:   Convenience name filter (contains-match, case-blind wildcard).
+        metadata_filter: Same criteria language as list_assets; combined with
+                         name_contains if both are given.
+        limit:           Maximum assets to return (default 50).
+    """
+    try:
+        session = am_init.get_session()
+        criteria: dict = dict(metadata_filter) if metadata_filter else {}
+        if name_contains and "name" not in criteria:
+            criteria["name"] = {"type": "wildcard", "value": f"*{name_contains}*"}
+        assets = am_rest.search_library_assets(session, library_id, criteria or None, limit=limit)
+        return json.dumps(assets, indent=2)
+    except Exception as e:
+        return f"Error searching library assets: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def get_library_asset(
+    library_id: str,
+    asset_id: str,
+    asset_version: str,
+    include_download_urls: bool = False,
+) -> str:
+    """Get a library asset version with its datasets and files.
+
+    Args:
+        library_id:            Library ID.
+        asset_id:              Asset ID (from search_library_assets).
+        asset_version:         Asset version ID.
+        include_download_urls: Also return signed download URLs for its files.
+    """
+    try:
+        session = am_init.get_session()
+        out = {"asset": am_rest.get_library_asset_version(session, library_id, asset_id, asset_version)}
+        if include_download_urls:
+            out["download_urls"] = am_rest.get_library_asset_download_urls(
+                session, library_id, asset_id, asset_version)
+        return json.dumps(out, indent=2)
+    except Exception as e:
+        return f"Error reading library asset: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def copy_library_assets_to_project(
+    library_id: str,
+    assets: list[dict],
+    org_id: str = "",
+    project_id: str = "",
+    project_name: str = "",
+) -> str:
+    """Copy library assets into a project (asynchronous; returns copy jobs).
+
+    Poll get_library_copy_job with each returned job id.
+
+    Args:
+        library_id:   Source library ID.
+        assets:       Entries of {"assetId", "assetVersion", "collectionPath",
+                      "statusFlowId"} — all four are required by the API
+                      (list_status_flows gives status flow ids).
+        org_id:       Organisation ID (falls back to the session default; see set_default_organization).
+        project_id:   Destination project ID (falls back to the session default; see set_default_project).
+    """
+    org = _org(org_id)
+    proj, resolve_error = _resolve_project_id(org, project_id=project_id, project_name=project_name)
+    if resolve_error:
+        return resolve_error
+    try:
+        session = am_init.get_session()
+        jobs = am_rest.duplicate_library_assets_to_project(session, library_id, proj, assets)
+        return json.dumps(jobs, indent=2)
+    except Exception as e:
+        return f"Error copying library assets: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def get_library_copy_job(job_id: str) -> str:
+    """Read a library-to-project copy job (state, progress, results, failure reason).
+
+    Args:
+        job_id: Job ID returned by copy_library_assets_to_project.
+    """
+    try:
+        session = am_init.get_session()
+        return json.dumps(am_rest.get_library_duplication_job(session, job_id), indent=2)
+    except Exception as e:
+        return f"Error reading library copy job: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def create_asset_comment(
+    asset_name: str,
+    text: str,
+    reply_to: str = "",
+    asset_version: str = "",
+    org_id: str = "",
+    project_id: str = "",
+    project_name: str = "",
+) -> str:
+    """Add a comment to an asset (or reply in a comment thread).
+
+    Mention a user with `:user[Display Name]{#userId}`. Text is limited to
+    10,000 characters and cannot start or end with whitespace.
+
+    Args:
+        asset_name:    Name of the asset to comment on.
+        text:          Comment text.
+        reply_to:      ROOT comment id to reply in its thread (threads are one level deep); omit for a new thread.
+        asset_version: Pin the comment to this version id; omit for the asset in general.
+        org_id:        Organisation ID (falls back to the session default; see set_default_organization).
+        project_id:    Project ID (falls back to the session default; see set_default_project).
+    """
+    org = _org(org_id)
+    proj, resolve_error = _resolve_project_id(org, project_id=project_id, project_name=project_name)
+    if resolve_error:
+        return resolve_error
+    try:
+        asset = _resolve_asset_for_name(org, proj, asset_name)
+        if asset is None:
+            return f"Asset '{asset_name}' not found."
+        session = am_init.get_session()
+        out = am_rest.create_asset_comment(
+            session, proj, asset.id, text,
+            asset_version=asset_version or None, reply_to=reply_to or None,
+        )
+        return json.dumps(out or {"created": True}, indent=2)
+    except Exception as e:
+        return f"Error creating comment: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def list_asset_comments(
+    asset_name: str,
+    limit: int = 100,
+    org_id: str = "",
+    project_id: str = "",
+    project_name: str = "",
+) -> str:
+    """List all comments (threads and replies) on an asset.
+
+    Args:
+        asset_name: Name of the asset.
+        limit:      Maximum comments to return (default 100).
+        org_id:     Organisation ID (falls back to the session default; see set_default_organization).
+        project_id: Project ID (falls back to the session default; see set_default_project).
+    """
+    org = _org(org_id)
+    proj, resolve_error = _resolve_project_id(org, project_id=project_id, project_name=project_name)
+    if resolve_error:
+        return resolve_error
+    try:
+        asset = _resolve_asset_for_name(org, proj, asset_name)
+        if asset is None:
+            return f"Asset '{asset_name}' not found."
+        session = am_init.get_session()
+        return json.dumps(am_rest.list_asset_comments(session, proj, asset.id, limit=limit), indent=2)
+    except Exception as e:
+        return f"Error listing comments: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def update_asset_comment(
+    comment_id: str,
+    text: str,
+    org_id: str = "",
+    project_id: str = "",
+    project_name: str = "",
+) -> str:
+    """Edit the text of a comment (id from list_asset_comments).
+
+    Args:
+        comment_id: Comment (annotation) id.
+        text:       New text (no leading/trailing whitespace, max 10,000 characters).
+        org_id:     Organisation ID (falls back to the session default; see set_default_organization).
+        project_id: Project ID (falls back to the session default; see set_default_project).
+    """
+    org = _org(org_id)
+    proj, resolve_error = _resolve_project_id(org, project_id=project_id, project_name=project_name)
+    if resolve_error:
+        return resolve_error
+    try:
+        am_rest.update_asset_comment(am_init.get_session(), proj, comment_id, text)
+        return f"Comment {comment_id} updated."
+    except Exception as e:
+        return f"Error updating comment: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def delete_asset_comment(
+    comment_id: str,
+    org_id: str = "",
+    project_id: str = "",
+    project_name: str = "",
+) -> str:
+    """Delete a comment (id from list_asset_comments).
+
+    Args:
+        comment_id: Comment (annotation) id.
+        org_id:     Organisation ID (falls back to the session default; see set_default_organization).
+        project_id: Project ID (falls back to the session default; see set_default_project).
+    """
+    org = _org(org_id)
+    proj, resolve_error = _resolve_project_id(org, project_id=project_id, project_name=project_name)
+    if resolve_error:
+        return resolve_error
+    try:
+        am_rest.delete_asset_comment(am_init.get_session(), proj, comment_id)
+        return f"Comment {comment_id} deleted."
+    except Exception as e:
+        return f"Error deleting comment: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def resolve_asset_comment(
+    comment_id: str,
+    resolved: bool = True,
+    org_id: str = "",
+    project_id: str = "",
+    project_name: str = "",
+) -> str:
+    """Resolve (or re-open) a comment thread.
+
+    Args:
+        comment_id: Comment (annotation) id of the thread.
+        resolved:   True to resolve, False to re-open.
+        org_id:     Organisation ID (falls back to the session default; see set_default_organization).
+        project_id: Project ID (falls back to the session default; see set_default_project).
+    """
+    org = _org(org_id)
+    proj, resolve_error = _resolve_project_id(org, project_id=project_id, project_name=project_name)
+    if resolve_error:
+        return resolve_error
+    try:
+        am_rest.set_asset_comment_resolved(am_init.get_session(), proj, comment_id, resolved)
+        return f"Comment {comment_id} {'resolved' if resolved else 're-opened'}."
+    except Exception as e:
+        return f"Error updating comment state: {e}"
+
+
+@mcp.tool()
+@_require_auth
 def add_project_features(
     features: list[str],
     org_id: str = "",

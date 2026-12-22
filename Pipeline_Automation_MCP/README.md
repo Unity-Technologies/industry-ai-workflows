@@ -175,6 +175,25 @@ Project-scoped only (no organisation-level routes exist) and require the Automat
 
 ---
 
+### App Authoring Tools
+
+Build your own app (custom Docker or HTTP actions, webhook events) for pipelines to call. Needs the **Automation Developer** role; every route is owner-org only. See `skills/pipeline-authoring/app-authoring.md`.
+
+| Tool | Description |
+|---|---|
+| `create_app` | Create an app and its first version (Draft, Private, empty). Needs `confirm=True`: check `list_apps` for a standard app first, and ask the user. |
+| `update_app` | Change the app's name, description, URL, tags, logo or metadata. |
+| `create_app_version` | New Draft version copying actions, events and secrets from a base version. |
+| `update_app_version` | Change a Draft version's metadata or required entitlements. |
+| `delete_app_version` | Delete an unused Draft version. |
+| `get_app_version_config` | Get a version with its hidden action and event definitions. |
+| `change_app_version_status` | Lifecycle: Draft → Available/Archived, Available → Deprecated, Deprecated → Archived. |
+| `publish_app_version` | Make a version public outside the org (needs `confirm=True` and an org feature flag). |
+| `create_app_action` / `update_app_action` / `delete_app_action` | Manage a Draft version's actions (`{action, definition}`). |
+| `create_app_event` / `get_app_event` / `update_app_event` / `delete_app_event` | Manage a Draft version's webhook events. |
+
+---
+
 ### Session & Auth Tools
 
 | Tool | Description |

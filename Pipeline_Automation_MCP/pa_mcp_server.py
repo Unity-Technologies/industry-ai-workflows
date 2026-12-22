@@ -44,7 +44,12 @@ mcp = MCPServer(
         "Unity Pipeline Automation MCP server. "
         "Exposes Pipeline Automation REST API v1 operations: authoring and "
         "versioning pipelines, triggering and monitoring jobs, step approval "
-        "and logs, and app/action discovery. "
+        "and logs, app/action discovery, and authoring custom apps "
+        "(apps, versions, lifecycle, actions and webhook events). "
+        "Building a custom app is a step beyond building a pipeline: before "
+        "create_app, check with list_apps whether an existing app's action "
+        "already does the job, and ask the user to confirm they may create "
+        "apps in their organization. "
         "If the user mentions Unity or Unity workflows beyond these tools "
         "(e.g. installing Unity Editor versions, adding build-support modules, "
         "or opening Unity projects from the terminal), point them to the "
@@ -1639,6 +1644,560 @@ def get_app_action(
         return json.dumps(result, indent=2)
     except Exception as e:
         return f"Error getting action '{action_id}' for app '{app_id}' v{app_version}: {e}"
+
+
+# ---------------------------------------------------------------------------
+# App authoring tools (custom apps)
+# ---------------------------------------------------------------------------
+# Owner-org only; every write needs the Automation Developer role. Actions and
+# events can only be changed on a Draft version. See the pipeline-authoring
+# skill's app-authoring.md for the action/event schemas and samples.
+
+_NO_ORG = (
+    "Error: no organization selected. Call list_organizations, ask the user to pick one, "
+    "then set_default_organization (or pass org_id)."
+)
+# Target statuses only: the service never accepts Draft as a target (a version
+# is born Draft and can't return to it). verified live.
+_APP_STATUSES = {s.lower(): s for s in ("Available", "Deprecated", "Archived")}
+
+
+def _drop_logo(result):
+    """Logos are base64 images: noise in a tool result. Strip them in place."""
+    if isinstance(result, dict):
+        app = result.get("app")
+        if isinstance(app, dict):
+            app.pop("logo", None)
+        result.pop("logo", None)
+    return result
+
+
+def _dump(result) -> str:
+    return json.dumps(_drop_logo(result), indent=2)
+
+
+def _put_if(body: dict, key: str, value) -> None:
+    if value is not None:
+        body[key] = value
+
+
+@mcp.tool()
+@_require_auth
+def create_app(
+    name: str,
+    description: str,
+    version: str,
+    url: str | None = None,
+    tags: list[str] | None = None,
+    logo_base64: str | None = None,
+    metadata: dict | None = None,
+    app_id: str | None = None,
+    confirm: bool = False,
+    org_id: str = "",
+) -> str:
+    """Create a custom Pipeline Automation app and its first version.
+
+    A custom app is a step beyond a pipeline: it is org-wide, cannot be deleted
+    (only its Draft versions can), and its code and images are the org's to
+    maintain. Only runs with confirm=True. Before that, check with list_apps
+    whether an existing app's action (e.g. Asset Transformer's custom script)
+    already does the job, and ask the user to confirm that a custom app is
+    needed and that they may create apps in their organization. Without
+    confirm it returns what would be created.
+
+    The first version starts in Draft, Private, with no actions or events: add
+    them with create_app_action / create_app_event, then make it usable with
+    change_app_version_status(target_status="Available"). Apps are visible only
+    to the owning organization. Requires the Automation Developer role.
+
+    Args:
+        name:        App name, 2-64 chars.
+        description: 20-256 chars.
+        version:     Initial version: MAJOR.MINOR.PATCH, optionally -rc.N, -fix.N
+                     or -sha.<7-14 hex> (e.g. "0.1.0", "0.1.0-rc.1").
+        url:         Optional homepage / docs URL.
+        tags:        Optional list of tag strings.
+        logo_base64: Optional 128x128 PNG/JPG/GIF/TIFF/WEBP, base64-encoded.
+        metadata:    Optional arbitrary metadata object.
+        app_id:      Optional UUID to create the app with (409 if already in use).
+        confirm:     Must be True to actually create the app.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    if not confirm:
+        return (
+            f"Would create custom app '{name}' (first version {version}, Draft, Private) in org {org}. "
+            "Apps can't be deleted, so first: (1) check list_apps for an existing app whose action "
+            "already does the job (Asset Transformer's custom script covers most CAD/3D scripting), "
+            "and suggest it if so; (2) ask the user to confirm a custom app is needed and that they "
+            "may create apps in this organization. Then call again with confirm=True."
+        )
+    body: dict = {"name": name, "description": description, "version": version}
+    _put_if(body, "url", url)
+    _put_if(body, "tags", tags)
+    _put_if(body, "logo", logo_base64)
+    _put_if(body, "metadata", metadata)
+    _put_if(body, "id", app_id)
+    try:
+        return _dump(pa_utils.create_app(pa_init.get_session(), org, body))
+    except Exception as e:
+        return f"Error creating app '{name}': {e}"
+
+
+@mcp.tool()
+@_require_auth
+def update_app(
+    app_id: str,
+    name: str | None = None,
+    description: str | None = None,
+    url: str | None = None,
+    tags: list[str] | None = None,
+    logo_base64: str | None = None,
+    metadata: dict | None = None,
+    org_id: str = "",
+) -> str:
+    """Update an app's own info (name, description, url, tags, logo, metadata).
+
+    Applies across versions. Only the fields you pass are sent.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        name:        New name, 2-64 chars.
+        description: New description, 20-256 chars.
+        url:         New URL.
+        tags:        Replacement tag list.
+        logo_base64: New 128x128 logo, base64-encoded.
+        metadata:    Replacement metadata object.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    body: dict = {}
+    for key, value in (("name", name), ("description", description), ("url", url),
+                       ("tags", tags), ("logo", logo_base64), ("metadata", metadata)):
+        _put_if(body, key, value)
+    if not body:
+        return "Error: nothing to update; pass at least one field."
+    try:
+        return _dump(pa_utils.update_app(pa_init.get_session(), org, app_id, body))
+    except Exception as e:
+        return f"Error updating app '{app_id}': {e}"
+
+
+@mcp.tool()
+@_require_auth
+def create_app_version(
+    app_id: str,
+    version: str,
+    base_version: str | None = None,
+    metadata: dict | None = None,
+    required_entitlements: list[dict] | None = None,
+    org_id: str = "",
+) -> str:
+    """Create a new version of an app (Draft, Private).
+
+    Copies the actions, events and secrets of `base_version` (the latest version
+    when omitted). Use this to change an app whose version is already Available,
+    since only Draft versions are mutable.
+
+    Args:
+        app_id:                The app unique identifier (UUID).
+        version:               New version string (same format as create_app).
+        base_version:          Version to copy from (default: latest).
+        metadata:              Optional version metadata.
+        required_entitlements: Optional [{"entitlementIds": [...], "description": "20-256 chars"}].
+        org_id:                Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    body: dict = {"version": version}
+    _put_if(body, "baseVersion", base_version)
+    _put_if(body, "metadata", metadata)
+    _put_if(body, "requiredEntitlements", required_entitlements)
+    try:
+        return _dump(pa_utils.create_app_version(pa_init.get_session(), org, app_id, body))
+    except Exception as e:
+        return f"Error creating version '{version}' of app '{app_id}': {e}"
+
+
+@mcp.tool()
+@_require_auth
+def update_app_version(
+    app_id: str,
+    app_version: str,
+    metadata: dict | None = None,
+    required_entitlements: list[dict] | None = None,
+    org_id: str = "",
+) -> str:
+    """Update a Draft app version's metadata and/or required entitlements.
+
+    Args:
+        app_id:                The app unique identifier (UUID).
+        app_version:           The Draft version to update.
+        metadata:              Replacement version metadata.
+        required_entitlements: Replacement [{"entitlementIds": [...], "description": "20-256 chars"}].
+        org_id:                Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    body: dict = {}
+    _put_if(body, "metadata", metadata)
+    _put_if(body, "requiredEntitlements", required_entitlements)
+    if not body:
+        return "Error: nothing to update; pass metadata and/or required_entitlements."
+    try:
+        return _dump(pa_utils.update_app_version(pa_init.get_session(), org, app_id, app_version, body))
+    except Exception as e:
+        return f"Error updating version '{app_version}' of app '{app_id}': {e}"
+
+
+@mcp.tool()
+@_require_auth
+def delete_app_version(app_id: str, app_version: str, org_id: str = "") -> str:
+    """Delete an app version. Only an unused Draft version can be deleted.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: The Draft version to delete.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    try:
+        pa_utils.delete_app_version(pa_init.get_session(), org, app_id, app_version)
+        return f"App version '{app_version}' of app '{app_id}' deleted."
+    except Exception as e:
+        return f"Error deleting version '{app_version}' of app '{app_id}': {e}"
+
+
+@mcp.tool()
+@_require_auth
+def get_app_version_config(app_id: str, app_version: str, org_id: str = "") -> str:
+    """Get an app version with the full, normally hidden, action and event definitions.
+
+    get_app_version shows what pipeline authors see; this shows the owner's
+    `definition` objects (docker/httprequest/webhook settings). Owner org only.
+    Use it before update_app_action / update_app_event, which replace a definition.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: Version string.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    try:
+        return _dump(pa_utils.get_app_version_config(pa_init.get_session(), org, app_id, app_version))
+    except Exception as e:
+        return f"Error getting config of version '{app_version}' of app '{app_id}': {e}"
+
+
+@mcp.tool()
+@_require_auth
+def change_app_version_status(
+    app_id: str,
+    app_version: str,
+    target_status: str,
+    archiving_date: str | None = None,
+    org_id: str = "",
+) -> str:
+    """Move an app version through its lifecycle.
+
+    Allowed: Draft -> Available | Archived; Available -> Deprecated;
+    Deprecated -> Deprecated (new archiving date) | Archived. Anything else is
+    rejected. Available versions are immutable (actions/events can no longer
+    change); Deprecated notifies users; Archived stops pipelines that use it.
+    Archived is FINAL: it can't go back to Draft, and only Draft versions can
+    be deleted, so an archived version stays forever. To throw away a Draft,
+    use delete_app_version instead of archiving it.
+
+    Args:
+        app_id:         The app unique identifier (UUID).
+        app_version:    Version string.
+        target_status:  Available, Deprecated or Archived.
+        archiving_date: For Deprecated: ISO-8601 UTC date it will be archived
+                        (server default is 6 months out).
+        org_id:         Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    status = _APP_STATUSES.get(target_status.strip().lower())
+    if not status:
+        hint = (" A version can't move back to Draft; make a new one with create_app_version."
+                if target_status.strip().lower() == "draft" else "")
+        return f"Error: target_status must be one of {', '.join(_APP_STATUSES.values())}.{hint}"
+    try:
+        result = pa_utils.change_app_version_status(
+            pa_init.get_session(), org, app_id, app_version, status, archiving_date
+        )
+        return _dump(result)
+    except Exception as e:
+        return f"Error moving version '{app_version}' of app '{app_id}' to {status}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def publish_app_version(app_id: str, app_version: str, confirm: bool = False, org_id: str = "") -> str:
+    """Make an app version PUBLIC (visible beyond the owning organization).
+
+    This crosses the org boundary, so it only runs with confirm=True: ask the
+    user first. Without confirm it returns what would happen. Needs the
+    Automation Developer role and the `automation_organization_creator_access`
+    feature flag on the org (403 otherwise). Not needed for the owner org's own
+    pipelines to use the app: Available is enough for that.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: Version string.
+        confirm:     Must be True to actually publish.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    if not confirm:
+        return (
+            f"Would make version '{app_version}' of app '{app_id}' PUBLIC (visible outside org {org}). "
+            "Confirm with the user, then call again with confirm=True."
+        )
+    try:
+        return _dump(pa_utils.publish_app_version(pa_init.get_session(), org, app_id, app_version))
+    except Exception as e:
+        return f"Error publishing version '{app_version}' of app '{app_id}': {e}"
+
+
+def _check_action_definition(definition: dict) -> str | None:
+    if not isinstance(definition, dict) or not definition.get("type"):
+        return (
+            "Error: definition must be an object with a 'type' "
+            "('docker' or 'httprequest'). See the pipeline-authoring skill's app-authoring.md."
+        )
+    return None
+
+
+@mcp.tool()
+@_require_auth
+def create_app_action(
+    app_id: str,
+    app_version: str,
+    action: dict,
+    definition: dict,
+    org_id: str = "",
+) -> str:
+    """Add an action (a pipeline step type) to a Draft app version.
+
+    `action` is the part pipeline authors see: name (2-64, letters/digits/
+    spaces/hyphens), description (20-256), inputParameters, outputParameters,
+    secrets, requirements ({"configurationIds": [...]} picks the compute
+    profile), timeout ({defaultValue,minValue,maxValue} seconds), storages,
+    terminationGracePeriodSeconds, metadata.
+
+    `definition` is hidden from users and says how the action runs:
+    {"type": "docker", "imageName": ..., "command": [...], "args": [...], ...}
+    (public, unauthenticated images only) or
+    {"type": "httprequest", "url": ..., "method": ..., "headers": {}, "payload": "", "expectedReturnCode": "200"}.
+    Both take outputMapping.actionOutputs to fill outputParameters.
+    Placeholders: {{inputParameters.<name>}}, {{secrets.<name>}},
+    {{internalStorages.<name>}}, {{system.stepId}}.
+
+    The response's actionId is what pipeline steps reference once the version
+    is Available.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: A Draft version of the app.
+        action:      The user-visible action object.
+        definition:  The hidden run definition.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    err = _check_action_definition(definition)
+    if err:
+        return err
+    try:
+        result = pa_utils.create_app_action(pa_init.get_session(), org, app_id, app_version, action, definition)
+        return _dump(result)
+    except Exception as e:
+        return f"Error creating action on app '{app_id}' v{app_version}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def update_app_action(
+    app_id: str,
+    app_version: str,
+    action_id: str,
+    action: dict,
+    definition: dict,
+    org_id: str = "",
+) -> str:
+    """Replace an action on a Draft app version.
+
+    The API takes the FULL action and definition (same shape as
+    create_app_action), not a partial patch: read the current ones with
+    get_app_version_config first and send them back edited.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: A Draft version of the app.
+        action_id:   The action identifier.
+        action:      The full user-visible action object.
+        definition:  The full hidden run definition.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    err = _check_action_definition(definition)
+    if err:
+        return err
+    try:
+        result = pa_utils.update_app_action(
+            pa_init.get_session(), org, app_id, app_version, action_id, action, definition
+        )
+        return _dump(result)
+    except Exception as e:
+        return f"Error updating action '{action_id}' on app '{app_id}' v{app_version}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def delete_app_action(app_id: str, app_version: str, action_id: str, org_id: str = "") -> str:
+    """Remove an action from a Draft app version.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: A Draft version of the app.
+        action_id:   The action identifier.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    try:
+        pa_utils.delete_app_action(pa_init.get_session(), org, app_id, app_version, action_id)
+        return f"Action '{action_id}' removed from app '{app_id}' v{app_version}."
+    except Exception as e:
+        return f"Error deleting action '{action_id}' on app '{app_id}' v{app_version}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def create_app_event(app_id: str, app_version: str, event: dict, org_id: str = "") -> str:
+    """Add an event (a pipeline trigger) to a Draft app version.
+
+    `event` is the FLAT request body (no wrapper, unlike actions): name,
+    description (20-256), inputParameters (used as filters/subscription
+    settings), outputParameters, secrets, and the hidden definition. Only
+    webhook events are supported:
+    {"type": "webhook", "url": <subscribe URL>, "headers": {}, "body": {},
+     "deleteUrl": ..., "deleteBody": {}, "eventFilter": {"key": "a|b"},
+     "outputParameterMapping": {"out": "{{payload.path}}"},
+     "signature": {"algo": "HMACSHA256", "verifyHeader": "X-..."}}.
+    Placeholders: {{inputParameters.x}}, {{secrets.x}}, {{webhook.url}},
+    {{webhook.secretToken}}, {{webhook.response.id}}, {{payload.x}}.
+    inputParameters and outputParameters are required (pass [] for none).
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: A Draft version of the app.
+        event:       The full event object.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    if not isinstance(event, dict) or not isinstance(event.get("definition"), dict):
+        return "Error: event must be an object with a 'definition' ({'type': 'webhook', ...})."
+    try:
+        return _dump(pa_utils.create_app_event(pa_init.get_session(), org, app_id, app_version, event))
+    except Exception as e:
+        return f"Error creating event on app '{app_id}' v{app_version}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def get_app_event(app_id: str, app_version: str, event_id: str, org_id: str = "") -> str:
+    """Get one event of an app version.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: Version string.
+        event_id:    The event identifier.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    try:
+        return _dump(pa_utils.get_app_event(pa_init.get_session(), org, app_id, app_version, event_id))
+    except Exception as e:
+        return f"Error getting event '{event_id}' on app '{app_id}' v{app_version}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def update_app_event(
+    app_id: str,
+    app_version: str,
+    event_id: str,
+    changes: dict,
+    org_id: str = "",
+) -> str:
+    """Update an event on a Draft app version.
+
+    `changes` takes any of the create_app_event fields (name, description,
+    inputParameters, outputParameters, definition, secrets, requirements,
+    metadata); omitted fields are left alone.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: A Draft version of the app.
+        event_id:    The event identifier.
+        changes:     The fields to change.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    if not changes:
+        return "Error: nothing to update; pass at least one field in changes."
+    try:
+        result = pa_utils.update_app_event(pa_init.get_session(), org, app_id, app_version, event_id, changes)
+        return _dump(result)
+    except Exception as e:
+        return f"Error updating event '{event_id}' on app '{app_id}' v{app_version}: {e}"
+
+
+@mcp.tool()
+@_require_auth
+def delete_app_event(app_id: str, app_version: str, event_id: str, org_id: str = "") -> str:
+    """Remove an event from a Draft app version.
+
+    Args:
+        app_id:      The app unique identifier (UUID).
+        app_version: A Draft version of the app.
+        event_id:    The event identifier.
+        org_id:      Organisation ID (falls back to the session default; see set_default_organization).
+    """
+    org = _org(org_id)
+    if not org:
+        return _NO_ORG
+    try:
+        pa_utils.delete_app_event(pa_init.get_session(), org, app_id, app_version, event_id)
+        return f"Event '{event_id}' removed from app '{app_id}' v{app_version}."
+    except Exception as e:
+        return f"Error deleting event '{event_id}' on app '{app_id}' v{app_version}: {e}"
 
 
 # ---------------------------------------------------------------------------

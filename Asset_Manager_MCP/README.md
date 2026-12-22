@@ -91,6 +91,26 @@ Replace `C:\\path\\to\\Asset_Manager_MCP` with the actual path.
 | `add_project_features` | Enable features on a project |
 | `remove_project_features` | Disable features on a project |
 
+### Asset Comments
+| Tool | Description |
+|------|-------------|
+| `create_asset_comment` | Comment on an asset (optionally on a version, or as a thread reply; `:user[Name]{#id}` mentions) |
+| `list_asset_comments` | List an asset's comments and replies |
+| `update_asset_comment` | Edit a comment's text |
+| `delete_asset_comment` | Delete a comment |
+| `resolve_asset_comment` | Resolve or re-open a comment thread |
+
+Comments use Unity's Collaboration service (public cloud, and private cloud at `<prefix>/api/collaboration/v1`).
+
+### Libraries
+| Tool | Description |
+|------|-------------|
+| `list_libraries` | List the read-only asset libraries you can access |
+| `search_library_assets` | Search a library's assets (name or metadata criteria) |
+| `get_library_asset` | Get a library asset version with datasets, files and optional download URLs |
+| `copy_library_assets_to_project` | Copy library assets into a project (async; returns copy jobs) |
+| `get_library_copy_job` | Read a copy job's state, progress and results |
+
 ### Asset Lifecycle
 
 | Tool | Description |

@@ -188,7 +188,7 @@ If something is uncertain or undocumented:
 - Suggest the closest supported approach from the reference.
 - If the SDK genuinely doesn't support what the user is asking for, say that and describe the closest workflow.
 
-**Version.** The reference is verified against the installed **2026.5.0.0** stubs — the exact surface `run_python` executes against. Prefer functions confirmed in `pxz-api-reference.md`; when in doubt, probe the live SDK (`print([n for n in dir(pxz.algo) if "decimate" in n.lower()])`) before relying on a call.
+**Version.** The reference is verified against the installed **2026.6.0.0** stubs — the exact surface `run_python` executes against. Prefer functions confirmed in `pxz-api-reference.md`; when in doubt, probe the live SDK (`print([n for n in dir(pxz.algo) if "decimate" in n.lower()])`) before relying on a call.
 
 Ground-truth source for the reference: the `*.pyi` type stubs shipped inside the installed `pxz` package. Re-extract the reference if the SDK is upgraded.
 
