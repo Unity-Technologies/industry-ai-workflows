@@ -1,15 +1,15 @@
 # pxz API Reference
 
-<!-- pxz-verified-version: 2026.5.0.0 -->
+<!-- pxz-verified-version: 2026.6.0.0 -->
 <!-- This marker records the SDK version the signatures below were extracted from.
      It must equal the installed pxz version. When you bump the SDK, re-extract
      this reference from the new stubs and update it. -->
 
-Authoritative reference for the Asset Transformer (`pxz`) Python SDK, version **2026.5.0.0** (docs: <https://docs.unity.com/en-us/asset-transformer-sdk/2026.5/api/python/pxz_functions>).
+Authoritative reference for the Asset Transformer (`pxz`) Python SDK, version **2026.6.0.0** (docs: <https://docs.unity.com/en-us/asset-transformer-sdk/2026.6/api/python/pxz_functions>).
 
 **Modules covered:** `core`, `scene`, `algo`, `io`, `geom`, `view`, `material`, `polygonal`, `cad`, `raytrace`. The `unity` module is intentionally omitted (Unity-editor integration, not applicable to headless AT scripting).
 
-> **Version note.** Signatures below are verified against the `*.pyi` type stubs shipped inside the installed `pxz` package, currently **2026.5.0.0** — the exact surface the in-process `run_python` tool executes against, and therefore the ground truth for what works. Re-extract this reference from the stubs whenever the SDK is upgraded so the marker never drifts from the installed pxz version. (2026.5.0.0 differs from 2026.4.0.0 only in `core.configureLicenseServer`, whose `flexLM: bool` became `serverType: LicenseServerType`, plus a new `core.LicenseServerType` enum; every other covered signature is unchanged.)
+> **Version note.** Signatures below are verified against the `*.pyi` type stubs shipped inside the installed `pxz` package, currently **2026.6.0.0** — the exact surface the in-process `run_python` tool executes against, and therefore the ground truth for what works. Re-extract this reference from the stubs whenever the SDK is upgraded so the marker never drifts from the installed pxz version. (Re-verified against 2026.6.0.0: `io.exportOccurrences`, `scene.getAnnotationText` and the multi-entity / per-part user-data variants are now listed. 2026.5.0.0 differed from 2026.4.0.0 only in `core.configureLicenseServer`, whose `flexLM: bool` became `serverType: LicenseServerType`, plus a new `core.LicenseServerType` enum; every other covered signature is unchanged.)
 
 ## Ground rules for using this reference
 
@@ -263,6 +263,7 @@ def splitPointCloud(files: list[str], outputDirectory: str, minVoxSize: float, u
 ```python
 def exportScene(fileName: str, root: int = 0) -> None
 def exportSelection(fileName: str, keepIntermediaryNodes: bool = False) -> None
+def exportOccurrences(fileName: str, occurrences: list[int], keepIntermediaryNodes: bool = False) -> None  # 2026.6+: export an explicit occurrence list, no selection needed
 ```
 
 > Format is **inferred from file extension only** — there is no `format=` / `binaryGLTF=` / `embedTextures=` / `exportLODs=` keyword. To get a GLB, save as `.glb`. To inject FBX/GLTF tuning, use `core.setModuleProperty("IO", "<key>", "<value>")` before calling `exportScene` (module names are case-sensitive — `"io"` is rejected; `core.listModuleProperties("IO")` lists the keys) (the per-format options are exposed as module-properties, not function args).
@@ -654,6 +655,7 @@ def createAnnotationFromDefinition(definition: AnnotationDefinition) -> int
 def createOccurrenceFromAnnotation(annotation: int, convertVisibility: bool = False) -> int
 def createProductView(definition: ProductViewDefinition) -> int
 def getAnnotationDefinition(annotation: int) -> AnnotationDefinition
+def getAnnotationText(annotation: int) -> str
 def getAnnotationGroups(pmiComponent: int) -> list[int]
 def getAnnotationListAABB(annotationList: list[int]) -> geom.AABB
 def getAnnotations(group: int) -> list[int]
@@ -748,7 +750,7 @@ def getViewpointsFromCavities(voxelSize: float, minCavityVolume: float) -> dict
 
 ### User data per occurrence/part
 
-`getOccurrenceUserData` / `setOccurrenceUserData` / `hasOccurrenceUserData` / `unsetOccurrenceUserData` / `subscribeToOccurrenceUserData` / `unsubscribeFromOccurrenceUserData` and the multi-occurrence (`getMultipleOccurrenceUserData`, etc.) and per-part (`getPartUserData`, …) variants.
+`getOccurrenceUserData` / `setOccurrenceUserData` / `hasOccurrenceUserData` / `unsetOccurrenceUserData` / `subscribeToOccurrenceUserData` / `unsubscribeFromOccurrenceUserData` and the multi-occurrence variants (`getMultipleOccurrenceUserData`, `setMultipleOccurrenceUserData`, `hasMultipleOccurrenceUserData`, `unsetMultipleOccurrenceUserData`) and per-part variants (`getPartUserData`, `setPartUserData`, `hasPartUserData`, `unsetPartUserData`, `subscribeToPartUserData`, `unsubscribeFromPartUserData`).
 
 ### Locking (advanced)
 
@@ -1427,7 +1429,7 @@ def clearImageRoI(image: int) -> None
 
 ### Material user data
 
-`getMaterialUserData` / `setMaterialUserData` / `hasMaterialUserData` / `unsetMaterialUserData` / `subscribeToMaterialUserData` / `unsubscribeFromMaterialUserData` and the multi-material variants.
+`getMaterialUserData` / `setMaterialUserData` / `hasMaterialUserData` / `unsetMaterialUserData` / `subscribeToMaterialUserData` / `unsubscribeFromMaterialUserData` and the multi-material variants (`getMultipleMaterialUserData`, `setMultipleMaterialUserData`, `hasMultipleMaterialUserData`, `unsetMultipleMaterialUserData`).
 
 ### Callbacks
 

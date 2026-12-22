@@ -41,6 +41,13 @@ _AM_BASE = _vpc.api_base(
 # public host and its callers refuse to run in VPC mode.
 _USER_BASE = _cloud_env.url("gateway")
 
+# Collaboration service (asset comments / annotations). On VPC it lives at
+# {prefix}/api/collaboration/v1.
+_COLLAB_BASE = _vpc.api_base(
+    _cloud_env.url("services", "/collaboration/v1"),
+    _vpc.collaboration_service_path().lstrip("/"),
+)
+
 # ---------------------------------------------------------------------------
 # Timeouts and retries
 # ---------------------------------------------------------------------------
@@ -921,6 +928,187 @@ def list_features(
     resp = _get(session, f"{_AM_BASE}/features", params=params or None)
     _raise(resp)
     return resp.json()
+
+
+# ---------------------------------------------------------------------------
+# Libraries (read-only catalogues of shareable assets; not org/project scoped)
+# ---------------------------------------------------------------------------
+
+def _lib(library_id: str, *parts: str) -> str:
+    base = f"{_AM_BASE}/libraries/{library_id}"
+    if parts:
+        return base + "/" + "/".join(parts)
+    return base
+
+
+def list_libraries(
+    session: requests.Session, offset: int | None = None, limit: int | None = None,
+) -> dict:
+    """List the asset libraries the caller can read (GET /libraries)."""
+    params: dict[str, Any] = {}
+    if offset is not None:
+        params["offset"] = offset
+    if limit is not None:
+        params["limit"] = limit
+    resp = _get(session, f"{_AM_BASE}/libraries", params=params or None)
+    _raise(resp)
+    return resp.json()
+
+
+def search_library_assets(
+    session: requests.Session,
+    library_id: str,
+    metadata_filter: dict[str, Any] | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """Search a library's assets (POST /libraries/{id}/assets/search).
+
+    Same filter.includeQuery criteria language as project asset search.
+    Returns raw asset dicts, following the pagination token until `limit`.
+    """
+    _validate_search_filter(metadata_filter)
+    url = _lib(library_id, "assets", "search")
+    results: list[dict] = []
+    token: str | None = None
+    while len(results) < limit:
+        pagination: dict[str, Any] = {"sortingField": "name", "limit": min(100, limit - len(results))}
+        if token:
+            pagination["token"] = token
+        body: dict[str, Any] = {
+            "pagination": pagination,
+            "includeFields": ["name", "description", "primaryType", "tags", "status", "metadata"],
+        }
+        if metadata_filter:
+            if "includeQuery" in metadata_filter or "excludeQuery" in metadata_filter:
+                body["filter"] = metadata_filter
+            else:
+                body["filter"] = {"includeQuery": metadata_filter}
+        resp = _post(session, url, json=body)
+        _raise(resp)
+        data = resp.json()
+        results.extend(data.get("assets", data.get("results", [])) or [])
+        token = data.get("next")
+        if not token:
+            break
+    return results[:limit]
+
+
+def get_library_asset_version(
+    session: requests.Session, library_id: str, asset_id: str, asset_version: str,
+) -> dict:
+    """Get one library asset version with datasets and files."""
+    params = {"includeFields": "*,datasets.*,files.*"}
+    resp = _get(session, _lib(library_id, "assets", asset_id, "versions", asset_version), params=params)
+    _raise(resp)
+    return resp.json()
+
+
+def get_library_asset_download_urls(
+    session: requests.Session, library_id: str, asset_id: str, asset_version: str, limit: int = 100,
+) -> dict:
+    """Signed download URLs for a library asset version's files."""
+    resp = _get(
+        session,
+        _lib(library_id, "assets", asset_id, "versions", asset_version, "download-urls"),
+        params={"limit": limit},
+    )
+    _raise(resp)
+    return resp.json()
+
+
+def duplicate_library_assets_to_project(
+    session: requests.Session, library_id: str, project_id: str, assets: list[dict],
+) -> list[dict]:
+    """Copy library assets into a project (async). Each entry needs assetId,
+    assetVersion, collectionPath and statusFlowId. Returns the created jobs."""
+    resp = _post(session, _lib(library_id, "duplicate", "projects", project_id), json=assets)
+    _raise(resp)
+    return resp.json()
+
+
+def get_library_duplication_job(session: requests.Session, job_id: str) -> dict:
+    """Read one library duplication job (state, progress, results)."""
+    resp = _get(session, f"{_AM_BASE}/libraries/jobs/duplication/{job_id}")
+    _raise(resp)
+    return resp.json()
+
+
+# ---------------------------------------------------------------------------
+# Asset comments (Collaboration service "annotations")
+# ---------------------------------------------------------------------------
+
+def _collab(project_id: str, *parts: str) -> str:
+    base = f"{_COLLAB_BASE}/projects/{project_id}"
+    if parts:
+        return base + "/" + "/".join(parts)
+    return base
+
+
+def _asset_target(project_id: str, asset_id: str) -> str:
+    return f"assets/projects/{project_id}/assets/{asset_id}"
+
+
+def create_asset_comment(
+    session: requests.Session,
+    project_id: str,
+    asset_id: str,
+    text: str,
+    asset_version: str | None = None,
+    reply_to: str | None = None,
+) -> dict:
+    """Create a comment on an asset (POST /projects/{id}/annotations).
+
+    reply_to = the ROOT annotation id to reply in its thread (threads are one
+    level deep). asset_version pins the comment to a version via targetContext.
+    """
+    body: dict[str, Any] = {"target": _asset_target(project_id, asset_id), "text": text}
+    if asset_version:
+        body["targetContext"] = {"assetVersion": asset_version}
+    if reply_to:
+        body["rootAnnotationId"] = reply_to
+    resp = _post(session, _collab(project_id, "annotations"), json=body)
+    _raise(resp)
+    return resp.json() if resp.content else {}
+
+
+def list_asset_comments(
+    session: requests.Session, project_id: str, asset_id: str, limit: int = 100,
+) -> list[dict]:
+    """All comments (threads and replies) on an asset, via annotations-search
+    with the `<target>/**` wildcard."""
+    results: list[dict] = []
+    token: str | None = None
+    while len(results) < limit:
+        body: dict[str, Any] = {"target": _asset_target(project_id, asset_id) + "/**"}
+        if token:
+            body["pagination"] = {"token": token}
+        resp = _post(session, _collab(project_id, "annotations-search"), json=body)
+        _raise(resp)
+        data = resp.json()
+        results.extend(data.get("results", []) or [])
+        token = data.get("next")
+        if not token:
+            break
+    return results[:limit]
+
+
+def update_asset_comment(session: requests.Session, project_id: str, annotation_id: str, text: str) -> None:
+    resp = _patch(session, _collab(project_id, "annotations", annotation_id), json={"text": text})
+    _raise(resp)
+
+
+def delete_asset_comment(session: requests.Session, project_id: str, annotation_id: str) -> None:
+    resp = _delete(session, _collab(project_id, "annotations", annotation_id))
+    _raise(resp)
+
+
+def set_asset_comment_resolved(
+    session: requests.Session, project_id: str, annotation_id: str, resolved: bool,
+) -> None:
+    resp = _patch(
+        session, _collab(project_id, "annotations", annotation_id, "resolve" if resolved else "unresolve"),
+    )
+    _raise(resp)
 
 
 def add_project_features(session: requests.Session, project_id: str, features: list[str]) -> None:

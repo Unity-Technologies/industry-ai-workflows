@@ -19,7 +19,7 @@
 # -----------------------------------------------------------------------------
 # pip install pxz==<version> --no-deps --extra-index-url https://unity3ddist.jfrog.io/artifactory/api/pypi/pixyz-pypi-prod-local/simple
 # Per-platform pins (wheels can lag per platform; install.py selects these):
-#   Windows/Linux/macOS: 2026.5.0.0
+#   Windows/Linux/macOS: 2026.6.0.0
 
 # -----------------------------------------------------------------------------
 # MCP framework (required)

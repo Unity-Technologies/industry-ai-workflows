@@ -1,6 +1,6 @@
 ---
 name: pipeline-authoring
-description: Authoring reference for Unity Pipeline Automation pipeline JSON definitions. Use when creating, updating, or debugging pipelines via the Pipeline Automation MCP (`create_pipeline`, `create_pipeline_version`, `update_pipeline_version`, and the `_project_` variants) — covers the pipeline schema, Asset Manager picker metadata, known action IDs, template/fan-out syntax, and HTTP 400 gotchas.
+description: Authoring reference for Unity Pipeline Automation pipeline JSON definitions. Use when creating, updating, or debugging pipelines via the Pipeline Automation MCP (`create_pipeline`, `create_pipeline_version`, `update_pipeline_version`, and the `_project_` variants) — covers the pipeline schema, Asset Manager picker metadata, known action IDs, template/fan-out syntax, and HTTP 400 gotchas. Also covers authoring custom apps (`create_app`, `create_app_action`, `create_app_event`, app version lifecycle) — see app-authoring.md.
 ---
 
 # Pipeline Authoring — Format Reference
@@ -8,6 +8,8 @@ description: Authoring reference for Unity Pipeline Automation pipeline JSON def
 This skill is the source of truth for the JSON shape accepted by the Unity Pipeline Automation v1 API (and exposed by the Pipeline Automation MCP server in this repo). Most fields are not discoverable from the tool schema alone — picker metadata, action IDs, and several "looks fine but returns HTTP 400" traps live here.
 
 For the REST API behind the MCP tools — endpoint routes, job/step response schemas, status enums, list filters, log formats, and error semantics — see **`automation-api.md`** next to this file.
+
+To build your **own** app (custom Docker or HTTP actions, webhook events) that pipeline steps can call, see **`app-authoring.md`** next to this file.
 
 ## Top-level structure
 

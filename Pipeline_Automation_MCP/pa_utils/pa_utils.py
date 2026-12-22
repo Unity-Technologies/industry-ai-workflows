@@ -269,6 +269,151 @@ def get_app_action(
     return resp.json()
 
 
+# ---------------------------------------------------------------------------
+# App authoring (custom apps: apps, versions, lifecycle, actions, events)
+# ---------------------------------------------------------------------------
+# Every route below is owner-org only and needs the Automation Developer role.
+# Actions and events can only be added, changed or removed on a Draft version.
+
+def _json_or_empty(resp: requests.Response) -> Any:
+    return resp.json() if resp.content else {}
+
+
+def create_app(session: requests.Session, org_id: str, body: dict) -> dict:
+    """POST .../apps — creates the app AND its first version (Draft, Private)."""
+    resp = _post(session, _url("organizations", org_id, "apps"), json=body)
+    _raise(resp)
+    return resp.json()
+
+
+def update_app(session: requests.Session, org_id: str, app_id: str, body: dict) -> dict:
+    resp = _patch(session, _url("organizations", org_id, "apps", app_id), json=body)
+    _raise(resp)
+    return resp.json()
+
+
+def create_app_version(session: requests.Session, org_id: str, app_id: str, body: dict) -> dict:
+    """Copies actions, events and secrets from `baseVersion` (default: latest)."""
+    resp = _post(session, _url("organizations", org_id, "apps", app_id, "versions"), json=body)
+    _raise(resp)
+    return resp.json()
+
+
+def update_app_version(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, body: dict,
+) -> dict:
+    resp = _patch(session, _url("organizations", org_id, "apps", app_id, "versions", app_version), json=body)
+    _raise(resp)
+    return resp.json()
+
+
+def delete_app_version(session: requests.Session, org_id: str, app_id: str, app_version: str) -> bool:
+    resp = _delete(session, _url("organizations", org_id, "apps", app_id, "versions", app_version))
+    _raise(resp)
+    return resp.status_code == 204
+
+
+def get_app_version_config(session: requests.Session, org_id: str, app_id: str, app_version: str) -> dict:
+    """The version WITH the hidden action/event `definition`s (owner org only)."""
+    resp = _get(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "config"))
+    _raise(resp)
+    return resp.json()
+
+
+def change_app_version_status(
+    session: requests.Session,
+    org_id: str,
+    app_id: str,
+    app_version: str,
+    target_status: str,
+    archiving_date: str | None = None,
+) -> dict:
+    body: dict[str, Any] = {}
+    if archiving_date:
+        body["archivingDate"] = archiving_date
+    resp = _post(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "status", target_status), json=body)
+    _raise(resp)
+    return resp.json()
+
+
+def publish_app_version(session: requests.Session, org_id: str, app_id: str, app_version: str) -> dict:
+    """Private -> Public. Needs the automation_organization_creator_access flag."""
+    resp = _post(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "publish"))
+    _raise(resp)
+    return _json_or_empty(resp)
+
+
+def create_app_action(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, action: dict, definition: dict,
+) -> dict:
+    resp = _post(
+        session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "actions"),
+        json={"action": action, "definition": definition},
+    )
+    _raise(resp)
+    return resp.json()
+
+
+def update_app_action(
+    session: requests.Session,
+    org_id: str,
+    app_id: str,
+    app_version: str,
+    action_id: str,
+    action: dict,
+    definition: dict,
+) -> dict:
+    # The PATCH body is the same full CreateUpdateActionRequest as create:
+    # both `action` and `definition` are required.
+    resp = _patch(
+        session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "actions", action_id),
+        json={"action": action, "definition": definition},
+    )
+    _raise(resp)
+    return resp.json()
+
+
+def delete_app_action(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, action_id: str,
+) -> bool:
+    resp = _delete(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "actions", action_id))
+    _raise(resp)
+    return resp.status_code == 204
+
+
+def create_app_event(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, event: dict,
+) -> dict:
+    """Event bodies are FLAT (no wrapper), unlike actions' {action, definition}."""
+    resp = _post(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "events"), json=event)
+    _raise(resp)
+    return resp.json()
+
+
+def get_app_event(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, event_id: str,
+) -> dict:
+    resp = _get(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "events", event_id))
+    _raise(resp)
+    return resp.json()
+
+
+def update_app_event(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, event_id: str, changes: dict,
+) -> dict:
+    resp = _patch(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "events", event_id), json=changes)
+    _raise(resp)
+    return resp.json()
+
+
+def delete_app_event(
+    session: requests.Session, org_id: str, app_id: str, app_version: str, event_id: str,
+) -> bool:
+    resp = _delete(session, _url("organizations", org_id, "apps", app_id, "versions", app_version, "events", event_id))
+    _raise(resp)
+    return resp.status_code == 204
+
+
 def validate_pipeline(session: requests.Session, org_id: str, definition: dict) -> None:
     """Validate a pipeline definition (TransientPipelineRequest) without creating a draft.
 

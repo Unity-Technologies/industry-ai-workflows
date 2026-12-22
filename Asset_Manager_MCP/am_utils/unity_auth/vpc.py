@@ -73,6 +73,9 @@ DEFAULT_CLIENT_ID = "dashboard"
 DEFAULT_AUTOMATION_PATH = "api/automation/v1"
 LEGACY_AUTOMATION_PATH = "api/automation/v1alpha1"
 DEFAULT_ASSETS_PATH = "assets/v1"
+# Collaboration (asset comments) is served at {prefix}/api/collaboration/v1 on
+# VPC (observed from the dashboard's own requests, staging 2026-12-22).
+COLLABORATION_PATH = "api/collaboration/v1"
 
 
 def _env(env: Mapping[str, str] | None) -> Mapping[str, str]:
@@ -154,6 +157,11 @@ def assets_service_path(env: Mapping[str, str] | None = None) -> str:
     leading slash (default ``/assets/v1``)."""
     raw = _clean(_env(env).get(ENV_ASSETS_PATH)).strip("/") or DEFAULT_ASSETS_PATH
     return f"/{raw}"
+
+
+def collaboration_service_path() -> str:
+    """The Collaboration service path on the VPC host (``/api/collaboration/v1``)."""
+    return f"/{COLLABORATION_PATH}"
 
 
 def api_base(

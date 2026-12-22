@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.8.0 — 2026-12-22
+
+All three plugins move to 0.8.0: Asset Manager (`uam-mcp`) gains library
+tools, Pipeline Automation (`upa-mcp`) gains custom app authoring, and Asset
+Transformer (`uat-mcp`) moves to the 2026.6 SDK.
+
+Asset Transformer moves to the 2026.6 SDK, so its environment rebuilds
+automatically at the start of your first session after updating. That includes
+downloading the SDK again, which takes several minutes.
+
+### Changed
+
+- **Asset Transformer: Pixyz SDK 2026.6** (`pxz==2026.6.0.0`) on Windows, Linux
+  and macOS. The API reference in `at-scripting` is re-checked against it and now
+  lists `io.exportOccurrences`, `scene.getAnnotationText` and the remaining
+  multi-entity and per-part user-data functions.
+
+### Added
+
+- **Asset Manager: libraries** (5 tools). Browse and reuse assets from
+  read-only Asset Manager libraries: `list_libraries`, `search_library_assets`,
+  `get_library_asset` (optionally with signed download URLs),
+  `copy_library_assets_to_project` and `get_library_copy_job`.
+- **Asset Manager: asset comments** (+5 tools, 64 → 69). Comment on assets
+  and versions, reply in threads, edit, delete and resolve:
+  `create_asset_comment`, `list_asset_comments`, `update_asset_comment`,
+  `delete_asset_comment`, `resolve_asset_comment`. Uses Unity's Collaboration
+  service, on public cloud and on private cloud (`/api/collaboration/v1` under
+  the deployment's path prefix).
+- **Pipeline Automation: custom app authoring** (57 → 72 tools). Create your
+  own Pipeline Automation app and give it Docker or HTTP-request actions and
+  webhook events, then release it through its lifecycle: `create_app`,
+  `update_app`, `create_app_version`, `update_app_version`,
+  `delete_app_version`, `get_app_version_config`, `change_app_version_status`,
+  `publish_app_version`, `create_app_action`, `update_app_action`,
+  `delete_app_action`, `create_app_event`, `get_app_event`, `update_app_event`
+  and `delete_app_event`. The write tools need the Automation Developer role.
+  Building an app is a step beyond building a pipeline, so `create_app` only
+  runs with `confirm=True`: without it, it tells the agent to check
+  `list_apps` for a standard app that already does the job and to ask the
+  user to confirm they may create apps in their organization.
+  `publish_app_version` makes a version public outside the org, so it also
+  only runs with `confirm=True`. The `pipeline-authoring` skill has a new
+  `app-authoring.md` reference with the action and event schemas and samples.
+
 ## 0.7.4 — 2026-11-13
 
 Asset Transformer (`uat-mcp`) moves to 0.7.3. Asset Manager (`uam-mcp`) and
